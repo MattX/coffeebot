@@ -115,8 +115,8 @@ fun adjudicateWager(id: Int, whoWon: String): Result {
 
 /**
  * Mark a wager as paid off
- * @param id: Id of wager to mark.
- * @return Whether or not the wager
+ * @param id: Id of wager to mark
+ * @return Whether or not the operation was successful
  */
 fun payWager(id: Int): Result {
     val success = transaction {

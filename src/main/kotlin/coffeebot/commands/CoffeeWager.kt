@@ -1,23 +1,13 @@
 package coffeebot.commands
 
-import coffeebot.database.CoffeeWager
-import coffeebot.database.Result
-import coffeebot.database.WagerState
-import coffeebot.database.acceptWager
-import coffeebot.database.cancelWager
-import coffeebot.database.getActiveWagers
-import coffeebot.database.getCompletedWagers
-import coffeebot.database.getProposals
-import coffeebot.database.adjudicateWager
-import coffeebot.database.proposeWager
+import coffeebot.database.*
 import coffeebot.message.Valid
 import org.jetbrains.exposed.sql.ResultRow
+import java.lang.NumberFormatException
 import java.lang.StringBuilder
 
 private val coffeeRegex = Regex("(a|one|two|three|[1-7])(?: cups?(?: of)?)?(?: coffees?)?")
 private val betRegex = Regex("!bet $coffeeRegex (?:to $coffeeRegex )?that (.+)")
-private val cancelRegex = Regex("!cancel ([0-9]+)")
-private val acceptRegex = Regex("!accept ([0-9]+)")
 private val adjudicateRegex = Regex("!adjudicate ([0-9]+) ([A-Za-z]+)")
 
 private const val coffeeSuffix = "cups of coffee"
@@ -65,23 +55,10 @@ val bet = Command("!bet", "Initiate a coffee bet") { message ->
     val requester = message.user.name
     val id = proposeWager(requester, coffee1.num, coffee2.num, terms)
 
-    message.reply("Type !accept ${id} to accept ${message.user.getMentionString()}'s bet")
+    message.reply("Type !accept $id to accept ${message.user.getMentionString()}'s bet")
 }
 
-private fun Valid.invalidId() {
-    this.reply("Invalid Id!")
-}
-
-val cancel = Command("!cancel", "Cancel a bet") { message ->
-
-    val groups = cancelRegex.matchEntire(message.contents)?.groupValues
-
-    if (groups == null) {
-        message.reply("Invalid Syntax. Try: !cancel ID")
-        return@Command
-    }
-
-    val id = groups[1].toInt()
+val cancel = commandWithId("!cancel", "Cancel a bet") { message, id ->
     if (cancelWager(message.user.name, id) is Result.Success) {
         message.reply("$id successfully cancelled!\n${message.user.getMentionString()}")
     } else {
@@ -89,16 +66,7 @@ val cancel = Command("!cancel", "Cancel a bet") { message ->
     }
 }
 
-val accept = Command("!accept", "Accept a bet") { message ->
-    val groups = acceptRegex.matchEntire(message.contents)?.groupValues
-
-    if (groups == null) {
-        message.reply("Invalid Syntax. Try: !accept ID")
-        return@Command
-    }
-
-    val id = groups[1].toInt()
-
+val accept = commandWithId("!accept", "Accept a bet") { message, id ->
     if (acceptWager(message.user.name, id) is Result.Success) {
         message.reply("Congrats ${message.user.getMentionString()}! You accepted $id")
     } else {
@@ -184,3 +152,61 @@ val list = Command("!list", "List bets") { message ->
     reply.append(message.user.getMentionString())
     message.reply(reply.toString())
 }
+
+val payoff = commandWithId("!pay", "Mark a completed bet as paid off") { message, id ->
+    if (payWager(id) == Result.Success) {
+        message.reply("Bet $id is paid off.")
+    } else {
+        message.reply("Failed to mark bet $id as paid off.")
+    }
+}
+
+// Matt's graph algorithms
+
+private fun zeroSumSubsets(balances: IntArray): List<IntArray> {
+    val smallestSubset = smallestSubsetSum(balances)
+    if (smallestSubset.size == balances.size) {
+        return listOf(smallestSubset)
+    }
+    
+}
+
+private fun smallestSubsetSum(balances: IntArray): IntArray {
+    if (balances.isEmpty() || balances.size == 1) {
+        return balances
+    }
+    for (subsetSize in 2..balances.size + 1) {
+        for (subset in subsets(balances.indices.toList(), subsetSize)) {
+            if (subset.map { i -> balances[i] }.sum() == 0) {
+                return subset.toIntArray()
+            }
+        }
+    }
+    throw IllegalStateException("balances don't sum to 0")
+}
+
+private fun subsets(remaining: List<Int>, subsetSize: Int) = sequence {
+    if (subsetSize == 0) {
+        listOf<Int>()
+    } else if (subsetSize == remaining.size) {
+        yield(remaining)
+    } else {
+        for (i in remaining.indices) {
+            yieldAll(subsets(remaining.filterIndexed { _, idx -> idx != i }, subsetSize))
+        }
+    }
+}
+
+// End graph algorithms
+
+private fun commandWithId(name: String, help: String, body: (Valid, Int) -> Unit): Command =
+    Command(name, help) { message ->
+        val idString = message.contents.removePrefix(name).trim()
+        val id = try {
+            idString.toInt()
+        } catch (e: NumberFormatException) {
+            message.reply("Invalid Syntax. Try: $name ID")
+            return@Command
+        }
+        body(message, id)
+    }
